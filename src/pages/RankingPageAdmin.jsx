@@ -76,6 +76,8 @@ const CSS = `
   .rk-sidebar { width:100%;max-height:220px;border-right:none!important;border-bottom:1px solid rgba(255,255,255,.08) }
   .rk-content { padding:16px!important }
   .rk-podio-grid { grid-template-columns:1fr!important;max-width:220px!important }
+  .rk-podio-grid[data-count="2"] { grid-template-columns:repeat(2,minmax(0,1fr))!important }
+  .rk-podio-grid[data-count="3"] { grid-template-columns:repeat(3,minmax(0,1fr))!important }
 }
 `
 
@@ -94,6 +96,29 @@ export default function RankingPageAdmin() {
   const [expandedUser, setExpandedUser] = useState(null)
   const [predicciones, setPredicciones] = useState({})
   const [loadingUser, setLoadingUser]   = useState(null)
+
+  const [modo, setModo]           = useState('global')
+  const [gTabla, setGTabla]       = useState([])
+  const [gMeta, setGMeta]         = useState({})
+  const [gLoading, setGLoading]   = useState(true)
+  const [detailUserId, setDetailUserId] = useState(null)
+  const [detailApuestas, setDetailApuestas] = useState({})
+  const [detailLoading, setDetailLoading]   = useState(null)
+
+  useEffect(() => {
+    let cancel = false
+    ;(async () => {
+      setGLoading(true)
+      try {
+        const r = await sheetsApi.predicciones.tablaGlobal()
+        if (cancel) return
+        setGTabla(r.tabla || [])
+        setGMeta({ total: r.total, mi_posicion: r.mi_posicion, esta_en_top: r.esta_en_top })
+      } catch (e) { if (!cancel) console.error(e.message) }
+      finally { if (!cancel) setGLoading(false) }
+    })()
+    return () => { cancel = true }
+  }, [])
 
   const partidosMap = useMemo(() => {
     const map = new Map()
@@ -115,6 +140,18 @@ export default function RankingPageAdmin() {
       setSel(prev=>({...(prev||bet),...rA.apuesta}))
     } catch(e) { alert('Error: '+e.message) }
     finally { setLoading(false) }
+  }
+
+  async function toggleDetalle(userId) {
+    if (detailUserId === userId) { setDetailUserId(null); return }
+    if (detailApuestas[userId]) { setDetailUserId(userId); return }
+    setDetailLoading(userId)
+    try {
+      const r = await sheetsApi.predicciones.apuestasUsuario(userId)
+      setDetailApuestas(prev => ({ ...prev, [userId]: r.apuestas || [] }))
+      setDetailUserId(userId)
+    } catch (e) { console.error(e.message) }
+    finally { setDetailLoading(null) }
   }
 
   async function toggleUser(userId) {
@@ -199,16 +236,17 @@ export default function RankingPageAdmin() {
                 </div>
               ) : (
                 <>
+                  <GlobalRowAdmin sel={modo==='global'} onClick={()=>{setModo('global'); setSel(null); setExpandedUser(null)}}/>
                   {bets.filter(b=>isOpen(b)).length>0 && (
                     <SideSection label="Activas" dot="#22c55e">
                       {bets.filter(b=>isOpen(b)).map(b=>(
-                        <BetRow key={b.id} bet={b} sel={sel?.id===b.id} onPick={cargarRanking}/>
+                        <BetRow key={b.id} bet={b} sel={sel?.id===b.id} onPick={(bet)=>{cargarRanking(bet); setModo('apuesta')}}/>
                       ))}
                     </SideSection>
                   )}
                   <SideSection label="Historial">
                     {bets.filter(b=>!isOpen(b)).map(b=>(
-                      <BetRow key={b.id} bet={b} sel={sel?.id===b.id} onPick={cargarRanking}/>
+                      <BetRow key={b.id} bet={b} sel={sel?.id===b.id} onPick={(bet)=>{cargarRanking(bet); setModo('apuesta')}}/>
                     ))}
                   </SideSection>
                 </>
@@ -218,7 +256,14 @@ export default function RankingPageAdmin() {
 
           <div className="rk-content" style={{padding:'24px 32px 32px'}}>
 
-            {!sel ? (
+            {modo === 'global' ? (
+              <VistaGlobalAdmin
+                gTabla={gTabla} gMeta={gMeta} gLoading={gLoading}
+                user={user} detailUserId={detailUserId}
+                detailApuestas={detailApuestas} detailLoading={detailLoading}
+                onToggle={toggleDetalle}
+              />
+            ) : !sel ? (
               <EmptySelect/>
             ) : (
               <div className="rk-in">
@@ -388,7 +433,7 @@ function Podio({ top, miId, apuesta, expandedUser, loadingUser, onToggle }) {
         <div style={{flex:1,height:1,background:'linear-gradient(90deg,#e2ddd6,transparent)'}}/>
       </div>
 
-      <div className="rk-podio-grid" style={{
+      <div className="rk-podio-grid" data-count={top.length} style={{
         display:'grid',
         gridTemplateColumns:top.length===1?'1fr':top.length===2?'1fr 1fr':'1fr 1.08fr 1fr',
         gap:12, alignItems:'end',
@@ -887,6 +932,360 @@ function OtrosParticipantes({ tabla, user, apuesta, expandedUser, loadingUser, p
                     )}
                   </div>
                 )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/* ══════════════════════════════════════════
+   GLOBAL ROW (SIDEBAR)
+══════════════════════════════════════════ */
+function GlobalRowAdmin({ sel, onClick }) {
+  return (
+    <div className={`rk-row${sel?' sel':''}`} onClick={onClick} style={{cursor:'pointer'}}>
+      <span style={{fontSize:16,flexShrink:0}}>🏆</span>
+      <div style={{flex:1,minWidth:0}}>
+        <p style={{fontSize:12,fontWeight:600,color:sel?'#fff':'#0c182b',margin:'0 0 2px',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>
+          Ranking Global
+        </p>
+        <p style={{fontSize:10,color:'#94a3b8',margin:0}}>Todas las apuestas</p>
+      </div>
+      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke={sel?'#ebc32b':'#c8d0dc'} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+        <polyline points="9 18 15 12 9 6"/>
+      </svg>
+    </div>
+  )
+}
+
+/* ══════════════════════════════════════════
+   VISTA GLOBAL (ADMIN)
+══════════════════════════════════════════ */
+function VistaGlobalAdmin({ gTabla, gMeta, gLoading, user, detailUserId, detailApuestas, detailLoading, onToggle }) {
+  if (gLoading) {
+    return (
+      <div className="rk-in">
+        <div style={{borderRadius:14,marginBottom:24,background:'linear-gradient(125deg,#0c182b 0%,#1a3060 100%)',padding:'18px 22px',height:100}}/>
+        <SkeletonContent/>
+      </div>
+    )
+  }
+
+  const miPosicion = gMeta.mi_posicion
+  const estaEnTop = gMeta.esta_en_top
+  const total = gMeta.total || gTabla.length
+
+  return (
+    <div className="rk-in">
+      <BannerGlobalAdmin total={total} miPosicion={miPosicion} />
+
+      {gTabla.length === 0 ? (
+        <SinParticipantes/>
+      ) : (
+        <>
+          <Podio
+            top={gTabla.slice(0,3)}
+            miId={user?.id}
+            apuesta={null}
+            onToggle={onToggle}
+            expandedUser={detailUserId}
+            loadingUser={detailLoading}
+          />
+
+          {detailUserId && gTabla.slice(0,3).some(u => u.user_id === detailUserId) && (
+            <BetsPanelAdmin apuestas={detailApuestas[detailUserId] || []} loading={detailLoading === detailUserId} />
+          )}
+
+          {!estaEnTop && miPosicion && (
+            <MiPosicion pos={miPosicion}/>
+          )}
+
+          {gTabla.length > 3 && (
+            <OtrosParticipantesGlobalAdmin
+              tabla={gTabla}
+              user={user}
+              onToggle={onToggle}
+              expandedUser={detailUserId}
+              loadingUser={detailLoading}
+              detailApuestas={detailApuestas}
+            />
+          )}
+
+          {detailUserId && gTabla.slice(3).some(u => u.user_id === detailUserId) && (
+            <BetsPanelAdmin apuestas={detailApuestas[detailUserId] || []} loading={detailLoading === detailUserId} />
+          )}
+
+          <LeyendaGlobalAdmin total={total}/>
+        </>
+      )}
+    </div>
+  )
+}
+
+function BannerGlobalAdmin({ total, miPosicion }) {
+  return (
+    <div style={{borderRadius:14,marginBottom:24,background:'linear-gradient(125deg,#0c182b 0%,#1a3060 100%)',padding:'18px 22px',position:'relative',overflow:'hidden'}}>
+      <div style={{position:'absolute',top:-30,right:-30,width:180,height:180,borderRadius:'50%',background:'rgba(235,195,43,.08)',pointerEvents:'none'}}/>
+      <div style={{position:'absolute',bottom:-40,right:80,width:120,height:120,borderRadius:'50%',background:'rgba(235,195,43,.05)',pointerEvents:'none'}}/>
+
+      <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start',gap:16,position:'relative'}}>
+        <div>
+          <span style={{fontSize:9,fontWeight:800,textTransform:'uppercase',letterSpacing:'.22em',color:'rgba(235,195,43,.55)',display:'block',marginBottom:4}}>
+            TABLA GLOBAL
+          </span>
+          <h2 style={{fontFamily:"'Bebas Neue',sans-serif",fontSize:'clamp(22px,3vw,32px)',color:'#fff',margin:'0 0 6px',letterSpacing:'.02em',lineHeight:1}}>
+            Ranking Global
+          </h2>
+          <div style={{display:'inline-flex',alignItems:'center',gap:6,background:'rgba(235,195,43,.1)',border:'1px solid rgba(235,195,43,.2)',borderRadius:99,padding:'3px 10px'}}>
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#ebc32b" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/>
+            </svg>
+            <span style={{fontSize:10,color:'rgba(235,195,43,.8)',fontWeight:600}}>Suma de todas las apuestas</span>
+          </div>
+        </div>
+
+        <div style={{display:'flex',gap:20,flexShrink:0}}>
+          {total>0 && <BannerStat n={total} label="Part."/>}
+          {miPosicion && <BannerStat n={`#${miPosicion.posicion}`} label="Tu pos." gold/>}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function LeyendaGlobalAdmin({ total }) {
+  return (
+    <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',flexWrap:'wrap',gap:8,fontSize:10,color:'#94a3b8',paddingTop:12,borderTop:'1px solid #e8e3db',marginTop:12}}>
+      <div style={{display:'flex',flexWrap:'wrap',gap:10}}>
+        {[['#22c55e','Exacto'],['#ebc32b','Diferencia'],['#94a3b8','Resultado'],['#f43f5e','Sin acierto 0pts']].map(([c,l])=>(
+          <span key={l} style={{display:'inline-flex',alignItems:'center',gap:5}}>
+            <span style={{width:7,height:7,borderRadius:'50%',background:c,display:'inline-block'}}/>
+            {l}
+          </span>
+        ))}
+      </div>
+      {total>0 && <span>{total} participantes</span>}
+    </div>
+  )
+}
+
+/* ══════════════════════════════════════════
+   BETSPANEL (ADMIN)
+══════════════════════════════════════════ */
+function BetsPanelAdmin({ apuestas, loading }) {
+  if (loading) {
+    return (
+      <div style={{marginBottom:16,padding:'12px 16px',background:'#fff',border:'1px solid #f0eadb',borderRadius:14}}>
+        <div style={{display:'flex',flexDirection:'column',gap:8}}>
+          {[1,2,3].map(i => <div key={i} className="rk-sk" style={{height:36,borderRadius:8}}/>)}
+        </div>
+      </div>
+    )
+  }
+
+  if (!apuestas || apuestas.length === 0) {
+    return (
+      <div style={{marginBottom:16,padding:'12px 16px',background:'#fff',border:'1px solid #f0eadb',borderRadius:14}}>
+        <p style={{fontSize:12,color:'#94a3b8',margin:0,textAlign:'center'}}>Sin apuestas participadas</p>
+      </div>
+    )
+  }
+
+  const totalPts = apuestas.reduce((s, a) => s + a.puntos_totales, 0)
+
+  return (
+    <div className="rk-in" style={{
+      background:'#fff',
+      border:'1px solid #f0eadb',
+      borderRadius:14,
+      padding:'12px 16px',
+      marginBottom:16,
+      boxShadow:'0 2px 12px rgba(12,24,43,.04)',
+    }}>
+      <p style={{fontSize:9,fontWeight:800,textTransform:'uppercase',letterSpacing:'.22em',color:'#94a3b8',margin:'0 0 10px'}}>
+        Desglose por apuesta
+      </p>
+      <div style={{display:'flex',flexDirection:'column',gap:6}}>
+        {apuestas.map(a => (
+          <div key={a.apuesta_id} style={{
+            display:'grid',
+            gridTemplateColumns:'1fr 60px 60px',
+            gap:8,
+            padding:'7px 10px',
+            background:'#fcfaf6',
+            border:'1px solid #f5f3ee',
+            borderRadius:9,
+            alignItems:'center',
+          }}>
+            <div style={{minWidth:0}}>
+              <p style={{fontSize:11,fontWeight:500,color:'#0c182b',margin:'0 0 1px',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>
+                {a.titulo}
+              </p>
+              <p style={{fontSize:8,color:'#94a3b8',margin:0}}>
+                {a.predicciones} pred · {a.estado}
+              </p>
+            </div>
+            <div style={{textAlign:'center',fontFamily:"'Bebas Neue',sans-serif",fontSize:16,fontWeight:700,color:'#0c182b'}}>
+              {a.puntos_totales}
+            </div>
+            <div>
+              <span style={{
+                display:'inline-block',
+                background: a.puntos_totales > 0 ? '#22c55e18' : '#f43f5e18',
+                border: `1px solid ${a.puntos_totales > 0 ? '#22c55e40' : '#f43f5e40'}`,
+                color: a.puntos_totales > 0 ? '#22c55e' : '#f43f5e',
+                fontSize:9,fontWeight:800,padding:'2px 8px',borderRadius:5,
+              }}>
+                {a.puntos_totales > 0 ? `+${a.puntos_totales}` : '0'} pts
+              </span>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',paddingTop:8,marginTop:8,borderTop:'1px solid #f0eadb'}}>
+        <span style={{fontSize:9,color:'#94a3b8',fontWeight:700,textTransform:'uppercase',letterSpacing:'.1em'}}>Total</span>
+        <span style={{fontFamily:"'Bebas Neue',sans-serif",fontSize:18,color:'#0c182b'}}>
+          {totalPts} pts en {apuestas.length} apuestas
+        </span>
+      </div>
+    </div>
+  )
+}
+
+/* ══════════════════════════════════════════
+   OTROS PARTICIPANTES (versión global admin)
+══════════════════════════════════════════ */
+function OtrosParticipantesGlobalAdmin({ tabla, user, onToggle, expandedUser, loadingUser, detailApuestas }) {
+  const [exp, setExp] = useState(() => {
+    try {
+      return JSON.parse(sessionStorage.getItem('otros_participantes_global_admin_expanded')) ?? true
+    } catch {
+      return true
+    }
+  })
+
+  useEffect(() => {
+    sessionStorage.setItem('otros_participantes_global_admin_expanded', JSON.stringify(exp))
+  }, [exp])
+
+  const otros = tabla.slice(3)
+
+  return (
+    <div style={{marginTop:20}}>
+      <button
+        onClick={() => setExp(!exp)}
+        style={{
+          width:'100%',
+          display:'flex',
+          alignItems:'center',
+          justifyContent:'space-between',
+          padding:'10px 0',
+          background:'none',
+          border:'none',
+          cursor:'pointer',
+          transition:'opacity .15s',
+        }}
+        onMouseEnter={e => e.currentTarget.style.opacity = '0.7'}
+        onMouseLeave={e => e.currentTarget.style.opacity = '1'}
+      >
+        <div style={{display:'flex',alignItems:'center',gap:8,flex:1}}>
+          <span style={{fontSize:10,fontWeight:700,textTransform:'uppercase',letterSpacing:'.14em',color:'#94a3b8'}}>
+            Otros participantes
+          </span>
+          <span style={{fontSize:8,fontWeight:700,background:'rgba(12,24,43,.05)',color:'#c8d0dc',padding:'1px 6px',borderRadius:4}}>
+            +{otros.length}
+          </span>
+          <div style={{flex:1,height:'1px',background:'linear-gradient(90deg,#e8e3db,transparent)',marginLeft:8}}/>
+        </div>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"
+          style={{transition:'transform .2s',transform:exp?'rotate(180deg)':'rotate(0deg)',flexShrink:0,marginLeft:8}}>
+          <polyline points="6 9 12 15 18 9"/>
+        </svg>
+      </button>
+
+      {exp && (
+        <div style={{display:'flex',flexDirection:'column',gap:6,paddingTop:12}}>
+          {otros.map((u, idx) => {
+            const isExpanded = expandedUser === u.user_id
+            const isLoading  = loadingUser === u.user_id
+            const isMe       = u.user_id === user?.id
+
+            return (
+              <div key={u.user_id} style={{
+                background: isMe ? 'rgba(235,195,43,.1)' : '#fff',
+                border: isMe ? '1.5px solid #ebc32b' : '1px solid #f5f3ee',
+                boxShadow: isMe ? '0 0 0 1px rgba(235,195,43,.3), 0 2px 8px rgba(235,195,43,.12)' : 'none',
+                borderRadius:10,
+                overflow:'hidden',
+                transition:'all .15s',
+              }}>
+                <div style={{
+                  display:'grid',
+                  gridTemplateColumns:'32px 1fr 64px 56px auto',
+                  gap:10,
+                  padding:'9px 12px',
+                  alignItems:'center',
+                }}>
+                  <span style={{fontFamily:"'DM Sans',sans-serif",fontSize:11,fontWeight:700,color:'#94a3b8',textAlign:'center'}}>#{idx+4}</span>
+
+                  <div style={{minWidth:0}}>
+                    <p style={{fontWeight: isMe ? 700 : 500,fontSize:11,color: isMe ? '#ebc32b' : '#0c182b',margin:'0 0 1px',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>
+                      {u.nombre}
+                      {isMe && (
+                        <span style={{
+                          fontSize:8,
+                          color:'#ebc32b',
+                          marginLeft:6,
+                          fontWeight:700,
+                          background:'rgba(235,195,43,.15)',
+                          border:'1px solid rgba(235,195,43,.3)',
+                          padding:'1px 5px',
+                          borderRadius:3,
+                          textTransform:'uppercase',
+                          letterSpacing:'.05em'
+                        }}>
+                          (vos)
+                        </span>
+                      )}
+                    </p>
+                    <p style={{fontSize:8,color:'#c8d0dc',margin:0}}>{u.predicciones} pred</p>
+                  </div>
+
+                  <div style={{display:'flex',gap:4,justifyContent:'flex-start'}}>
+                    {[{v:u.aciertos_exactos,c:'#22c55e'},{v:u.aciertos_diferencia||0,c:'#ebc32b'}].map((x,i)=>(
+                      x.v > 0 && (
+                        <span key={i} style={{display:'flex',alignItems:'center',justifyContent:'center',width:22,height:22,borderRadius:5,background:`${x.c}12`,border:`1px solid ${x.c}25`,fontSize:9,fontWeight:600,color:x.c}}>{x.v}</span>
+                      )
+                    ))}
+                  </div>
+
+                  <div style={{fontFamily:"'Bebas Neue',sans-serif",fontSize:15,fontWeight:700,color:'#0c182b',textAlign:'right'}}>{u.puntos_totales}</div>
+
+                  <button
+                    onClick={() => onToggle(u.user_id)}
+                    disabled={isLoading}
+                    className={`rk-detail-btn rk-detail-btn-mini ${isExpanded?'active':''}`}
+                  >
+                    {isLoading ? (
+                      <><span className="rk-spinner"/></>
+                    ) : isExpanded ? (
+                      <>Ocultar
+                        <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                          <polyline points="18 15 12 9 6 15"/>
+                        </svg>
+                      </>
+                    ) : (
+                      <>Ver detalle
+                        <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                          <polyline points="6 9 12 15 18 9"/>
+                        </svg>
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
             )
           })}

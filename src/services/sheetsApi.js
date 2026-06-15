@@ -9,7 +9,7 @@
 
 // URL directa del deploy de Apps Script.
 // Si hacés un nuevo deploy, actualizá esta URL.
-const API_URL = 'https://script.google.com/macros/s/AKfycbzQ3HXCfKdJB1f-hIgpPYFzDxRMdZt2UO3bGdC-ByxLshJ9UXrYmhG1QnIDjPXAvX-G3g/exec'
+const API_URL = 'https://script.google.com/macros/s/AKfycbz25gWJKRr8KYtXL2iAq7tuHYogy6r4DLXKoLkYR1owrqPcMLeUgzxnNR_xaGR1haZ18Q/exec'
 
 // ── Caché de cliente en memoria ────────────────────────────
 const CLIENT_CACHE = new Map()
@@ -269,6 +269,17 @@ const predicciones = {
     if (opciones.limit) params.limit = opciones.limit
     return get('predicciones.tabla', params, { useCache: false })
   },
+
+  // Ranking Global: suma puntos de TODAS las apuestas por usuario.
+  tablaGlobal: (opciones = {}) => {
+    const params = {}
+    if (opciones.limit) params.limit = opciones.limit
+    return get('predicciones.tabla_global', params, { useCache: false })
+  },
+
+  // Apuestas de un usuario (para detalle en ranking global)
+  apuestasUsuario: (userId) =>
+    get('predicciones.apuestas_usuario', { user_id: userId }, { useCache: false }),
 }
 
 const grupos = {

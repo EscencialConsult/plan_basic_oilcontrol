@@ -321,6 +321,8 @@ function routeGet_(action, params) {
     case 'partidos.sincronizar':     return partidosSincronizar_(params);
     case 'predicciones.mis':         return prediccionesMias_(params);
     case 'predicciones.tabla':       return prediccionesTabla_(params);
+    case 'predicciones.tabla_global':return prediccionesTablaGlobal_(params);
+    case 'predicciones.apuestas_usuario':return prediccionesApuestasUsuario_(params);
     case 'grupos.listar':            return gruposListar_(params);
     default: throw new Error(`Acción GET desconocida: "${action}"`);
   }
@@ -1201,6 +1203,120 @@ function construirRanking_(apuesta) {
     else if (puntos === ptsResultado)    tabla[uid].aciertos_resultado++;
   }
   return Object.values(tabla).sort((a, b) => b.puntos_totales - a.puntos_totales);
+}
+
+// ── Ranking Global ────────────────────────────────────────────────────
+function prediccionesTablaGlobal_(params) {
+  const user = requireSession_(params.session_token);
+  const limit = Math.min(parseInt(params.limit) || 50, 200);
+
+  const cache = getCache_();
+  let ranking = null;
+  try {
+    const cached = cache.get('ranking_global');
+    if (cached) ranking = JSON.parse(cached);
+  } catch (e) {}
+
+  if (!ranking) {
+    ranking = construirRankingGlobal_();
+    try {
+      const serialized = JSON.stringify(ranking);
+      if (serialized.length < 100000) cache.put('ranking_global', serialized, CACHE_TTL_RANKING);
+    } catch (e) {}
+  }
+
+  const top = ranking.slice(0, limit).map((r, i) => ({ ...r, posicion: i + 1 }));
+  let miPosicion = null;
+  const miIndex = ranking.findIndex(r => r.user_id === user.id);
+  if (miIndex >= 0) miPosicion = { ...ranking[miIndex], posicion: miIndex + 1 };
+  const estaEnTop = miPosicion && miPosicion.posicion <= limit;
+
+  return {
+    ok: true, apuesta_titulo: 'Ranking Global',
+    total: ranking.length, limit, tabla: top,
+    mi_posicion: miPosicion, esta_en_top: estaEnTop
+  };
+}
+
+function construirRankingGlobal_() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.PREDICCIONES);
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return [];
+  const headers = getHeaders_(SHEETS.PREDICCIONES);
+  const data = sheet.getRange(2, 1, lastRow - 1, headers.length).getValues();
+  const colUserId    = headers.indexOf('user_id');
+  const colPuntos    = headers.indexOf('puntos');
+  const colApuestaId = headers.indexOf('apuesta_id');
+
+  const usuariosMap = new Map(getSheet_(SHEETS.USUARIOS).map(u => [u.id, u]));
+  const apuestasMap = new Map(getSheet_(SHEETS.APUESTAS).map(a => [a.id, a]));
+
+  const tabla = {};
+  for (let i = 0; i < data.length; i++) {
+    const row = data[i];
+    const uid = row[colUserId];
+    if (!uid) continue;
+    if (!tabla[uid]) {
+      const u = usuariosMap.get(uid);
+      tabla[uid] = { user_id: uid, nombre: u ? u.nombre : 'Desconocido',
+        puntos_totales: 0, aciertos_exactos: 0, aciertos_diferencia: 0,
+        aciertos_resultado: 0, aciertos_clasificado: 0, predicciones: 0 };
+    }
+    const puntos = parseInt(row[colPuntos]) || 0;
+    tabla[uid].puntos_totales += puntos;
+    tabla[uid].predicciones += 1;
+    const apuesta = apuestasMap.get(row[colApuestaId]);
+    if (apuesta) {
+      const e = parseInt(apuesta.puntos_exacto)||5, d = parseInt(apuesta.puntos_diferencia)||3,
+            r = parseInt(apuesta.puntos_resultado)||1, c = parseInt(apuesta.puntos_clasificado)||1;
+      if (puntos === e) tabla[uid].aciertos_exactos++;
+      else if (puntos === d) tabla[uid].aciertos_diferencia++;
+      else if (puntos === c && puntos !== r) tabla[uid].aciertos_clasificado++;
+      else if (puntos === r) tabla[uid].aciertos_resultado++;
+    }
+  }
+  return Object.values(tabla).sort((a, b) => b.puntos_totales - a.puntos_totales);
+}
+
+function prediccionesApuestasUsuario_(params) {
+  const user = requireSession_(params.session_token);
+  requireFields_(params, ['user_id']);
+  const userId = params.user_id;
+
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.PREDICCIONES);
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return { ok: true, apuestas: [] };
+  const headers = getHeaders_(SHEETS.PREDICCIONES);
+  const data = sheet.getRange(2, 1, lastRow - 1, headers.length).getValues();
+  const colUserId    = headers.indexOf('user_id');
+  const colApuestaId = headers.indexOf('apuesta_id');
+  const colPuntos    = headers.indexOf('puntos');
+
+  const apuestasMap = new Map(getSheet_(SHEETS.APUESTAS).map(a => [a.id, a]));
+  const agrupado = {};
+
+  for (let i = 0; i < data.length; i++) {
+    const row = data[i];
+    if (row[colUserId] !== userId) continue;
+    const aid = row[colApuestaId];
+    if (!aid) continue;
+    if (!agrupado[aid]) agrupado[aid] = { puntos_totales: 0, predicciones: 0 };
+    agrupado[aid].puntos_totales += parseInt(row[colPuntos]) || 0;
+    agrupado[aid].predicciones += 1;
+  }
+
+  const apuestas = Object.entries(agrupado).map(([aid, info]) => {
+    const a = apuestasMap.get(aid);
+    return {
+      apuesta_id: aid,
+      titulo: a ? a.titulo : 'Eliminada',
+      estado: a ? a.estado : 'eliminada',
+      puntos_totales: info.puntos_totales,
+      predicciones: info.predicciones
+    };
+  }).sort((a, b) => b.puntos_totales - a.puntos_totales);
+
+  return { ok: true, apuestas };
 }
 
 // ── Helpers de sesión ────────────────────────────────────────────────
